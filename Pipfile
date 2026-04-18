@@ -1,0 +1,19 @@
+[[source]]
+url = "https://pypi.org/simple"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+requests = "==2.32.3"
+tortoise-orm = "==0.25.1"
+aerich = "==0.8.2"
+python-dotenv = "==1.0.1"
+aiosmtplib = "==3.0.2"
+asyncpg = "==0.30.0"
+tomlkit = "==0.13.2"
+tomli-w = "==1.0.0"
+
+[dev-packages]
+
+[requires]
+python_version = "3.13"
