@@ -1,5 +1,20 @@
+# Inicializacion y ejecucion rapida
+
+# 1) Migraciones / DB
 aerich init -t app.db.TORTOISE_ORM
 aerich init-db
 aerich migrate
 aerich upgrade
-ejecuta con python -m app.main
+
+# 2) Ejecutar monitor
+python -m app.main
+
+# 3) Variables utiles (en .env)
+# MAIL_ENABLED=true
+# SMTP_HOST=...
+# SMTP_PORT=587
+# SMTP_USERNAME=...
+# SMTP_PASSWORD=...
+# SMTP_FROM=...
+# SMTP_TO=correo1@dominio.com,correo2@dominio.com
+# WARNING_BUSINESS_DAYS_WITHOUT_ACUERDO=3

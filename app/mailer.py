@@ -1,6 +1,6 @@
 """
 Envío de correo cuando se detectan actualizaciones o cuando se
-acumulan días hábiles sin novedades.
+acumulan días hábiles sin notificación de acuerdo.
 
 Interactúa con:
 - variables SMTP definidas en app.config.
@@ -55,11 +55,13 @@ def construir_cuerpo_correo_actualizacion_texto(resumen):
     nuevos_registros = resumen.get("new_records", [])
 
     for item in nuevos_registros:
-        lineas.append(f"- Juzgado: {item.get('clave_juzgado')}")
+        nombre_juzgado = item.get("nombre_juzgado") or item.get("clave_juzgado")
+        lineas.append(f"- Juzgado: {nombre_juzgado}")
         lineas.append(f"  Expediente: {item.get('expediente')}")
         lineas.append(f"  Fecha promoción: {item.get('fecha_promocion')}")
         lineas.append(f"  Fecha acuerdo: {item.get('fecha_acuerdo')}")
         lineas.append(f"  Tipo: {item.get('tipo')}")
+        lineas.append(f"  Notificación: {item.get('notificacion')}")
         lineas.append(f"  Descripción: {item.get('descripcion')}")
         lineas.append(f"  Boletín: {item.get('boletin_principal')}")
         lineas.append("")
@@ -88,10 +90,11 @@ def construir_items_html_actualizacion(resumen, max_items_visibles=40):
             break
 
         expediente = escapar_html(item.get("expediente"))
-        clave_juzgado = escapar_html(item.get("clave_juzgado"))
+        nombre_juzgado = escapar_html(item.get("nombre_juzgado") or item.get("clave_juzgado"))
         fecha_promocion = escapar_html(item.get("fecha_promocion"))
         fecha_acuerdo = escapar_html(item.get("fecha_acuerdo"))
         tipo = escapar_html(item.get("tipo"))
+        notificacion = escapar_html(item.get("notificacion"))
         descripcion = escapar_html(item.get("descripcion"))
         boletin_principal = escapar_html(item.get("boletin_principal"))
 
@@ -102,7 +105,7 @@ def construir_items_html_actualizacion(resumen, max_items_visibles=40):
             <div class="record-grid">
                 <div>
                     <div class="record-label">Juzgado</div>
-                    <div class="record-value">{clave_juzgado}</div>
+                    <div class="record-value">{nombre_juzgado}</div>
                 </div>
 
                 <div>
@@ -119,6 +122,11 @@ def construir_items_html_actualizacion(resumen, max_items_visibles=40):
                     <div class="record-label">Fecha de acuerdo</div>
                     <div class="record-value">{fecha_acuerdo}</div>
                 </div>
+            </div>
+
+            <div class="record-section">
+                <div class="record-label">Notificación</div>
+                <div class="record-value">{notificacion}</div>
             </div>
 
             <div class="record-section">
@@ -427,7 +435,7 @@ def construir_cuerpo_correo_advertencia_texto(resumen, dias_sin_novedad):
     lineas.append("Advertencia del monitor de expedientes.")
     lineas.append("")
     lineas.append(
-        f"No se detectaron novedades en ningún expediente durante "
+        f"No se detectó ninguna notificación de acuerdo nueva durante "
         f"{dias_sin_novedad} días hábiles consecutivos."
     )
     lineas.append("")
@@ -437,8 +445,8 @@ def construir_cuerpo_correo_advertencia_texto(resumen, dias_sin_novedad):
     lineas.append(f"Registros nuevos detectados: {resumen.get('total_new_records')}")
     lineas.append("")
     lineas.append(
-        "Se recomienda revisar manualmente si hubo cambios en la fuente "
-        "o si no se han publicado movimientos recientes."
+        "Se recomienda revisar manualmente si el portal publicó acuerdos "
+        "o si hubo un cambio en el formato de los datos."
     )
 
     return "\n".join(lineas)
@@ -601,15 +609,15 @@ def construir_cuerpo_correo_advertencia_html(resumen, dias_sin_novedad):
             <div class="email-card">
                 <div class="header-warning">
                     <h1>Advertencia del monitor de expedientes</h1>
-                    <p>No se detectaron novedades en los expedientes monitoreados dentro del umbral configurado.</p>
-                    <div class="warning-badge">{dias} día(s) hábil(es) sin novedades</div>
+                    <p>No se detectó ninguna notificación de acuerdo dentro del umbral configurado.</p>
+                    <div class="warning-badge">{dias} día(s) hábil(es) sin notificación de acuerdo</div>
                 </div>
 
                 <div class="content">
                     <div class="alert-box">
-                        No se detectaron novedades en ningún expediente durante
+                        No se detectó ninguna notificación de acuerdo nueva durante
                         <strong>{dias}</strong> día(s) hábil(es) consecutivo(s).
-                        Se recomienda revisar manualmente la fuente y validar si no se han publicado movimientos recientes.
+                        Se recomienda revisar manualmente la fuente y validar si hubo cambios en la publicación de acuerdos.
                     </div>
 
                     <div class="summary-grid">
@@ -735,7 +743,7 @@ async def enviar_correo_si_hay_actualizacion(resumen):
 
 async def enviar_correo_advertencia_sin_novedades(resumen, dias_sin_novedad):
     """
-    Envía advertencia cuando se acumulan días hábiles sin novedades.
+    Envía advertencia cuando se acumulan días hábiles sin notificación de acuerdo.
 
     Interactúa con:
     - configuración SMTP del sistema.
@@ -773,7 +781,7 @@ async def enviar_correo_advertencia_sin_novedades(resumen, dias_sin_novedad):
     mensaje["From"] = SMTP_FROM
     mensaje["To"] = ", ".join(SMTP_TO_LIST)
     mensaje["Subject"] = (
-        f"Advertencia: {dias_sin_novedad} días hábiles sin novedades en expedientes"
+        f"Advertencia: {dias_sin_novedad} días hábiles sin notificación de acuerdo"
     )
 
     mensaje.set_content(cuerpo_texto)

@@ -36,6 +36,31 @@ SMTP_USERNAME = os.getenv("SMTP_USERNAME", "")
 SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
 SMTP_FROM = os.getenv("SMTP_FROM", "")
 
+
+def obtener_entero_positivo(nombre_variable, valor_por_defecto):
+    """
+    Lee una variable de entorno como entero positivo.
+
+    Si el valor no es válido o es menor a 1, aplica el valor por defecto.
+    """
+    valor_crudo = os.getenv(nombre_variable, str(valor_por_defecto))
+
+    try:
+        valor = int(str(valor_crudo).strip())
+    except ValueError:
+        return valor_por_defecto
+
+    if valor < 1:
+        return valor_por_defecto
+
+    return valor
+
+
+WARNING_BUSINESS_DAYS_WITHOUT_ACUERDO = obtener_entero_positivo(
+    "WARNING_BUSINESS_DAYS_WITHOUT_ACUERDO",
+    3
+)
+
 SMTP_TO_RAW = os.getenv("SMTP_TO", "")
 SMTP_TO_LIST = []
 

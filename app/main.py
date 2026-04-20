@@ -6,7 +6,7 @@ Interactúa con:
 - app.scraper para obtener información remota.
 - app.repository para persistencia y control de duplicados.
 - app.mailer para enviar aviso por correo si hay cambios.
-- app.business_days para contar rachas de días hábiles sin novedades.
+- app.business_days para contar rachas de días hábiles sin notificaciones de acuerdo.
 """
 
 import asyncio
@@ -29,13 +29,46 @@ from app.mailer import enviar_correo_si_hay_actualizacion
 from app.mailer import enviar_correo_advertencia_sin_novedades
 from app.business_days import es_dia_habil
 from app.business_days import contar_dias_habiles_entre
+from app.config import WARNING_BUSINESS_DAYS_WITHOUT_ACUERDO
+
+
+def es_notificacion_de_acuerdo(registro):
+    """
+    Determina si un registro contiene una notificación de acuerdo.
+
+    Se evalúa el campo "notificacion" porque es el que representa de forma
+    explícita el tipo de notificación emitida por el sistema fuente.
+    """
+    valor = registro.get("notificacion")
+
+    if valor is None:
+        return False
+
+    texto = str(valor).strip().upper()
+
+    if texto == "":
+        return False
+
+    return "ACUERDO" in texto
+
+
+def serializar_valor(valor):
+    """
+    Convierte cualquier valor a texto para serialización de resumen.
+
+    Evita la cadena "None" en correos y salidas JSON.
+    """
+    if valor is None:
+        return ""
+
+    return str(valor)
 
 
 async def procesar_scraper():
     """
     Ejecuta la consulta del scraper, guarda resultados en Tortoise,
     evita duplicados, manda correo si hubo actualización y advierte
-    si pasan 2 días hábiles seguidos sin novedades.
+    si pasan varios días hábiles sin notificaciones de acuerdo.
 
     Interactúa con:
     - todos los bloques del scraper.
@@ -48,6 +81,7 @@ async def procesar_scraper():
     had_updates = False
     mail_sent = False
     warning_mail_sent = False
+    had_acuerdo_notification = False
     total_courts = 0
     total_cases = 0
     total_records_seen = 0
@@ -101,12 +135,17 @@ async def procesar_scraper():
                         new_records.append({
                             "expediente": registro.get("expediente"),
                             "clave_juzgado": clave_juzgado,
-                            "fecha_promocion": str(registro.get("fecha_promocion")),
-                            "fecha_acuerdo": str(registro.get("fecha_acuerdo")),
+                            "nombre_juzgado": bloque_juzgado.get("nombre_oficial"),
+                            "fecha_promocion": serializar_valor(registro.get("fecha_promocion")),
+                            "fecha_acuerdo": serializar_valor(registro.get("fecha_acuerdo")),
                             "tipo": registro.get("tipo"),
+                            "notificacion": registro.get("notificacion"),
                             "descripcion": registro.get("descripcion"),
                             "boletin_principal": registro.get("boletin_principal"),
                         })
+
+                        if es_notificacion_de_acuerdo(registro) is True:
+                            had_acuerdo_notification = True
 
         resumen = {
             "had_updates": had_updates,
@@ -117,6 +156,8 @@ async def procesar_scraper():
             "new_records": new_records,
             "warning_mail_sent": False,
             "consecutive_business_days_without_updates": 0,
+            "had_acuerdo_notification": had_acuerdo_notification,
+            "warning_threshold_days": WARNING_BUSINESS_DAYS_WITHOUT_ACUERDO,
         }
 
         if had_updates is True:
@@ -124,12 +165,14 @@ async def procesar_scraper():
 
         state = await get_monitoring_state()
 
+        # Se conserva el nombre histórico del campo en DB, pero ahora la racha
+        # representa días hábiles sin notificaciones de acuerdo nuevas.
         nueva_racha = state.consecutive_business_days_without_updates
         nueva_last_update_date = state.last_update_date
         nuevo_warning_sent_today = False
 
         if es_dia_habil(hoy) is True:
-            if had_updates is True:
+            if had_acuerdo_notification is True:
                 nueva_racha = 0
                 nueva_last_update_date = hoy
                 nuevo_warning_sent_today = False
@@ -152,7 +195,10 @@ async def procesar_scraper():
                     )
                     nuevo_warning_sent_today = False
 
-                if nueva_racha == 2 and nuevo_warning_sent_today is False:
+                if (
+                    nueva_racha >= WARNING_BUSINESS_DAYS_WITHOUT_ACUERDO
+                    and nuevo_warning_sent_today is False
+                ):
                     warning_mail_sent = await enviar_correo_advertencia_sin_novedades(
                         resumen=resumen,
                         dias_sin_novedad=nueva_racha
