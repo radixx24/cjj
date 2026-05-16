@@ -1,75 +1,209 @@
-# CJJ Monitor
+# Prototipo funcional: gestor de notificaciones judiciales CJJ
 
-Monitor de expedientes del CJJ con persistencia en PostgreSQL, deduplicación por fingerprint y envío de correos SMTP.
+Este prototipo implementa una API Django REST Framework para registrar expedientes judiciales, compartirlos con usuarios mediante roles, ejecutar scraping mediante `management command`, guardar historial de notificaciones en PostgreSQL y exponer endpoints protegidos por JWT.
 
-## Que hace
-- Consulta juzgados y expedientes configurados en `app/config.py`.
-- Guarda nuevos movimientos en base de datos usando Tortoise ORM.
-- Envía correo de actualización cuando hay registros nuevos.
-- Envía advertencia cuando pasan N días hábiles sin al menos una **notificación de acuerdo** nueva.
+## Estructura principal
 
-## Cambios relevantes de esta version
-- En el correo ya se muestra el **nombre del juzgado** (ej. `JUZGADO PRIMERO CIVIL...`) y no solo la clave (`VA1`, `VA2`).
-- La advertencia se dispara a los **3 días hábiles** por defecto sin notificación de acuerdo.
-- El umbral se puede ajustar con `WARNING_BUSINESS_DAYS_WITHOUT_ACUERDO`.
+```text
+judicial_notifications_prototype/
+├── core/
+│   ├── settings.py
+│   ├── urls.py
+│   ├── asgi.py
+│   └── wsgi.py
+├── users/
+│   ├── models.py
+│   ├── serializers.py
+│   ├── views.py
+│   └── urls.py
+├── cases/
+│   ├── models.py
+│   ├── serializers.py
+│   ├── permissions.py
+│   ├── services.py
+│   ├── views.py
+│   └── urls.py
+├── notifications/
+│   ├── models.py
+│   ├── serializers.py
+│   ├── views.py
+│   └── urls.py
+├── scraping/
+│   ├── models.py
+│   ├── business_days.py
+│   ├── http_client.py
+│   ├── normalizers.py
+│   ├── scraper_service.py
+│   ├── repository.py
+│   ├── mailer.py
+│   └── management/commands/scrape_case_notifications.py
+├── audit/
+│   ├── models.py
+│   └── services.py
+├── requirements.txt
+├── .env.example
+└── manage.py
+```
 
-## Requisitos
-- Python 3.10+
-- PostgreSQL
-- Credenciales SMTP validas
+## Nota sobre el usuario personalizado
 
-## Instalacion rapida
-1. Instala dependencias.
-2. Configura variables en `.env`.
-3. Inicializa/migra base de datos.
-4. Ejecuta el monitor.
+El sistema real ya tiene un `User` personalizado. Por eso, los modelos nuevos usan `settings.AUTH_USER_MODEL` y no importan directamente `users.User`.
 
-## Variables de entorno
+Este paquete incluye una app `users` mínima para que el prototipo pueda correr aislado. En tu proyecto real puedes conservar tu `users.models.User` existente y copiar únicamente las apps nuevas: `cases`, `notifications`, `scraping` y `audit`.
+
+## Instalación local
+
+```bash
+python -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+```
+
+Crea la base de datos PostgreSQL:
+
+```bash
+sudo -u postgres psql
+CREATE DATABASE judicial_notifications;
+CREATE USER judicial_user WITH PASSWORD 'judicial_password';
+GRANT ALL PRIVILEGES ON DATABASE judicial_notifications TO judicial_user;
+\q
+```
+
+Ajusta `.env`:
+
 ```env
-DATABASE_URL=postgres://postgres:postgres@localhost:5432/cjj_scraper
-
-MAIL_ENABLED=true
-SMTP_HOST=smtp.tudominio.com
-SMTP_PORT=587
-SMTP_USERNAME=usuario
-SMTP_PASSWORD=contrasena
-SMTP_FROM=monitor@tudominio.com
-SMTP_TO=destino1@tudominio.com,destino2@tudominio.com
-
-# Umbral para correo de advertencia
-WARNING_BUSINESS_DAYS_WITHOUT_ACUERDO=3
+DATABASE_NAME=judicial_notifications
+DATABASE_USER=judicial_user
+DATABASE_PASSWORD=judicial_password
+DATABASE_HOST=127.0.0.1
+DATABASE_PORT=5432
 ```
 
-## Inicializar base de datos (Aerich)
+Ejecuta migraciones:
+
 ```bash
-aerich init -t app.db.TORTOISE_ORM
-aerich init-db
-# Cuando cambien modelos:
-aerich migrate
-aerich upgrade
+python manage.py makemigrations users cases notifications scraping audit
+python manage.py migrate
+python manage.py createsuperuser
+python manage.py runserver
 ```
 
-## Ejecutar
+## Endpoints
+
+### Autenticación
+
+```text
+POST /api/auth/register/
+POST /api/auth/login/
+POST /api/auth/refresh/
+GET  /api/auth/me/
+```
+
+### Expedientes
+
+```text
+GET    /api/case-files/
+POST   /api/case-files/
+GET    /api/case-files/{id}/
+PATCH  /api/case-files/{id}/
+DELETE /api/case-files/{id}/
+```
+
+La consulta base siempre filtra por membresía:
+
+```python
+CaseFile.objects.filter(members__user=request.user)
+```
+
+### Miembros
+
+```text
+GET    /api/case-files/{id}/members/
+POST   /api/case-files/{id}/members/
+PATCH  /api/case-files/{id}/members/{member_id}/
+DELETE /api/case-files/{id}/members/{member_id}/
+```
+
+### Notificaciones
+
+```text
+GET /api/case-files/{id}/notifications/
+GET /api/notifications/
+GET /api/notifications/{id}/
+```
+
+### Endpoint externo protegido con JWT
+
+```text
+GET /api/external/case-files/{id}/notifications/
+```
+
+## Roles
+
+| Rol | Capacidades |
+|---|---|
+| owner | Ver, editar, eliminar, compartir, cambiar roles y ver notificaciones |
+| admin | Ver, editar, compartir y ver notificaciones |
+| viewer | Ver expediente y notificaciones |
+
+## Scraping
+
+El scraping no se ejecuta dentro de requests HTTP. Se ejecuta con:
+
 ```bash
-python -m app.main
+python manage.py scrape_case_notifications
 ```
 
-## Flujo de correos
-- **Correo de actualizacion**: se manda cuando `total_new_records > 0`.
-- **Correo de advertencia**: se manda cuando se acumulan `WARNING_BUSINESS_DAYS_WITHOUT_ACUERDO` dias habiles sin detectar notificacion de acuerdo en registros nuevos.
+Flujo interno:
 
-## Operacion recomendada
-- Ejecutar con cron cada dia habil (o varias veces al dia si necesitas menor latencia).
-- Revisar el JSON de salida de cada corrida para auditar:
-  - `total_records_seen`
-  - `total_new_records`
-  - `had_acuerdo_notification`
-  - `consecutive_business_days_without_updates`
-- Monitorear fallos SMTP o errores de parsing en logs.
+1. Lee expedientes activos desde `CaseFile`.
+2. Consulta el catálogo de juzgados del CJJ.
+3. Resuelve la clave del juzgado.
+4. Consulta el expediente.
+5. Normaliza resultados.
+6. Genera fingerprint SHA-256.
+7. Guarda solo registros nuevos en `CaseNotification`.
+8. Registra la corrida en `ScrapeExecution`.
+9. Actualiza `MonitoringState`.
+10. Envía correo de actualización o advertencia si corresponde.
 
-## Archivos clave
-- `app/main.py`: orquestacion principal y regla de advertencia.
-- `app/mailer.py`: plantillas y envio de correo.
-- `app/repository.py`: capa de persistencia.
-- `app/scraper.py`: consulta al API del CJJ.
-- `app/config.py`: endpoints, expedientes y configuracion.
+## Programación con cron
+
+Ejemplo para correr cada día hábil a las 8:00:
+
+```bash
+crontab -e
+```
+
+```cron
+0 8 * * 1-5 cd /ruta/al/proyecto && /ruta/al/proyecto/venv/bin/python manage.py scrape_case_notifications >> /var/log/cjj_scraper.log 2>&1
+```
+
+## Migración posterior a Celery
+
+El command actual puede moverse a Celery sin cambiar la API:
+
+- Redis como broker.
+- Celery worker para ejecutar scraping.
+- Celery Beat para programación.
+- El command puede quedar como wrapper manual.
+
+## Seguridad aplicada
+
+- JWT obligatorio en endpoints privados.
+- Querysets filtrados por `request.user`.
+- Permisos por objeto para expedientes y notificaciones.
+- Fingerprint único para deduplicación.
+- Scraping fuera del ciclo HTTP.
+- Variables de entorno para secretos.
+- Auditoría de creación, edición, eliminación y cambios de miembros.
+- Escape HTML en correos para datos provenientes del scraper.
+
+## Documentación OpenAPI
+
+```text
+GET /api/schema/
+GET /api/docs/
+```
+# cjj
